@@ -1,0 +1,12 @@
+/.build/
+/CyberDice.exe
+/CyberDice.cap
+/CyberDice-Windows.zip
+/SHA256SUMS.txt
+__pycache__/
+*.py[cod]
+*.eeprom
+*.log
+.vs/
+.idea/
+Thumbs.db
