@@ -23,7 +23,8 @@ namespace CyberDice {
         readonly List<Draw> history=new List<Draw>();
         readonly Dictionary<int,Button> presets=new Dictionary<int,Button>();
         bool random,changing,checking,closed;
-        CancellationTokenSource running;
+        CancellationTokenSource running,fitting;
+        bool rollAfterFit;
         int visible=20;
         T Get<T>(string name) where T:class {return (T)win.FindName(name);}
         Button B(string name){return Get<Button>(name);}
@@ -54,9 +55,10 @@ namespace CyberDice {
             B("Exit").Click+=(s,e)=>win.Close();
             B("Minimize").Click+=(s,e)=>win.WindowState=WindowState.Minimized;
             B("Maximize").Click+=(s,e)=>Maximize();
-            win.Closed+=(s,e)=>{closed=true;stage.Stop();if(running!=null)running.Cancel();};
+            win.Closed+=(s,e)=>{closed=true;stage.Stop();CancelFit();if(running!=null)running.Cancel();};
             win.PreviewKeyDown+=(s,e)=>{
                 if(e.Key==Key.Escape&&running!=null)running.Cancel();
+                if(e.Key==Key.Escape)rollAfterFit=false;
                 if(e.Key==Key.Space && !(Keyboard.FocusedElement is Control) && running==null)Generate();
             };
             Get<Grid>("StageHost").Children.Add(stage);
@@ -79,8 +81,7 @@ namespace CyberDice {
             B("Generate").Click+=(s,e)=>Generate();
             B("Copy").Click+=(s,e)=>Save(true);
             B("Export").Click+=(s,e)=>Save(false);
-            Switch(false);
-            win.Loaded+=(s,e)=>Detect(true);
+            win.Loaded+=(s,e)=>{Switch(false);Detect(true);};
         }
         void Maximize() {
             win.WindowState=win.WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;
@@ -104,6 +105,7 @@ namespace CyberDice {
             b.Foreground=ColorOf(on?"#F6F5FF":"#ABB1CE");
         }
         void Switch(bool range) {
+            CancelFit();
             random=range;
             Highlight(B("DiceTab"),!random,true);Highlight(B("RangeTab"),random,true);
             foreach(string name in new[]{"Numeric","RangeForm"}) Get<UIElement>(name).Visibility=random?Visibility.Visible:Visibility.Collapsed;
@@ -111,7 +113,14 @@ namespace CyberDice {
             T("Action").Text=random?"生成随机数":"掷骰子";
             if(random) RangePreview(); else Match();
         }
-        void Match() {
+        void CancelFit() {
+            rollAfterFit=false;
+            if(fitting!=null) fitting.Cancel();
+            fitting=null;
+        }
+        async void Match() {
+            CancelFit();
+            if(random || closed)return;
             int n;
             if(!Int32.TryParse(Field("Sides"),out n)||n<2) {
                 C("Shapes").ItemsSource=null;
@@ -121,14 +130,39 @@ namespace CyberDice {
                 Get<Grid>("StageHost").Opacity=.32;
                 return;
             }
-            Get<Grid>("StageHost").Opacity=1;
             foreach(var pair in presets)Highlight(pair.Value,pair.Key==n,false);
             if(Current!=null&&Current.Sides==n) {Preview();return;}
-            C("Shapes").ItemsSource=Mesh.For(n);
-            C("Shapes").SelectedIndex=0;
+            stage.Stop();
+            C("Shapes").ItemsSource=null;
+            C("Shapes").ToolTip=null;
+            Get<Grid>("StageHost").Opacity=.25;
+            T("DieTitle").Text="D"+n;
+            T("Source").Text="";
+            T("ShapeName").Text="正在计算模型…";
+            T("Legend").Text="预览";
+            using(var job=new CancellationTokenSource()) {
+                fitting=job;
+                try {
+                    Mesh[] choices=await Task.Run(()=>Mesh.For(n,job.Token),job.Token);
+                    if(job!=fitting)return;
+                    C("Shapes").ItemsSource=choices;
+                    C("Shapes").SelectedIndex=0;
+                } catch(OperationCanceledException) { return; }
+                catch(Exception ex) {
+                    if(job==fitting) {
+                        T("ShapeName").Text="模型计算失败";
+                        Say(ex.Message,true);
+                    }
+                    return;
+                } finally {
+                    if(job==fitting) fitting=null;
+                }
+            }
+            if(rollAfterFit) { rollAfterFit=false; Generate(); }
         }
         void Preview() {
             if(Current==null||random)return;
+            Get<Grid>("StageHost").Opacity=1;
             T("DieTitle").Text="D"+Current.Sides;
             T("ShapeName").Text=Current.Name;
             string detail="J3R180   /   TRNG";
@@ -142,7 +176,7 @@ namespace CyberDice {
                 string[] names={"","","","三角形","四边形","五边形","六边形","七边形","八边形"};
                 detail=String.Join("   ·   ",Current.Faces.GroupBy(f=>f.Length).OrderBy(g=>g.Key)
                     .Select(g=>(g.Key<names.Length?names[g.Key]:g.Key+" 边形")+" × "+g.Count()));
-                hint="各个平面的实际面积相等。边缘的面看起来较窄，可拖动到正面查看。";
+                hint="按面数实时计算，各个平面的实际面积相等。可拖动到正面查看。";
             }
             T("Source").Text=detail;
             C("Shapes").ToolTip=hint;
@@ -220,6 +254,10 @@ namespace CyberDice {
             Plan p;
             try {p=ReadPlan();}
             catch(Exception e){Say(e.Message,true);return;}
+            if(!random && fitting!=null) { rollAfterFit=true;return; }
+            if(!random && (Current==null || Current.Sides!=p.Sides)) {
+                Say("请重新输入面数以计算模型。",true);return;
+            }
             Controls(false);
             running=new CancellationTokenSource();
             var token=running.Token;

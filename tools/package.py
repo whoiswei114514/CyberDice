@@ -12,7 +12,7 @@ docs = ["README.md", "LICENSE", "使用说明.md", "CyberDice.png", "D100.png",
         "D100-faces.png", "Random.png", ".gitignore", ".gitattributes"]
 patterns = ["source/*.ps1", "source/*.py", "source/card/*.java", "source/desktop/*.cs",
             "source/desktop/Main.xaml", "source/desktop/Dice.ico", "source/desktop/Shapes.txt",
-            "source/desktop/Voronoi.bin", "tests/*.cs", "tests/*.py", "tests/*.ps1", "tools/*.py"]
+            "tests/*.cs", "tests/*.py", "tests/*.ps1", "tools/*.py"]
 files = [root/name for name in artifacts + docs]
 for pattern in patterns:
     found = sorted(root.glob(pattern))

@@ -5,6 +5,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Collections.Generic;
 using System.Windows.Media.Media3D;
 using V = System.Windows.Media.Media3D.Vector3D;
@@ -19,7 +20,6 @@ namespace CyberDice {
         public int Sides;
         public bool Voronoi;
         public const int MaxFitted=256;
-        static readonly Mesh[] fitted=new Mesh[MaxFitted+1];
         public override string ToString(){ return Name; }
         static readonly List<Mesh> models=Load();
         static List<Mesh> Load() {
@@ -39,7 +39,7 @@ namespace CyberDice {
             }
             return catalog;
         }
-        Mesh(string name,V[] pts,int[][] faces,int sides) {
+        internal Mesh(string name,V[] pts,int[][] faces,int sides) {
             Name=name; Points=pts; Faces=faces; Sides=sides;
             Normals=new V[faces.Length]; Centers=new V[faces.Length]; Labels=new int[faces.Length];
             double smallest=Double.PositiveInfinity,largest=0;
@@ -82,9 +82,10 @@ namespace CyberDice {
                 Labels[i]=next; Labels[opposite]=faces.Length+1-next++;
             }
         }
-        public static Mesh[] For(int n) {
+        public static Mesh[] For(int n,CancellationToken cancel) {
+            cancel.ThrowIfCancellationRequested();
             if(n>MaxFitted) {
-                Mesh sample=Sphere(100);
+                Mesh sample=new EqualArea(100,cancel).Generate();
                 return new[]{new Mesh("球形示意 · 100 面",sample.Points,sample.Faces,n){Voronoi=true}};
             }
             if(n<=3) return new[]{Prism(n)};
@@ -92,8 +93,8 @@ namespace CyberDice {
             // Keep the familiar isohedral dice. Offer the Voronoi construction
             // first for mixed-area Archimedean solids and arbitrary inputs.
             bool classic=new[]{4,6,8,10,12,20,24,30}.Contains(n);
-            if(!classic) match.Insert(0,Sphere(n));
-            else if(n==10||n==24||n==30) match.Add(Sphere(n));
+            if(!classic) match.Insert(0,new EqualArea(n,cancel).Generate());
+            else if(n==10||n==24||n==30) match.Add(new EqualArea(n,cancel).Generate());
             if(n<=36 && match.Count==1 && match[0].Voronoi)
                 match.Add(Prism(n));
             return match.ToArray();
@@ -123,25 +124,6 @@ namespace CyberDice {
             }
             double radius=p.Max(v=>v.Length);
             return new Mesh(n==2?"硬币 · 两面":n==3?"三棱柱 · 侧面":k+(prism?" 棱柱":" 角双锥"),p.Select(v=>v/radius).ToArray(),f.ToArray(),n);
-        }
-        // Baked by voronoi.py. All neighboring polygons reuse the same vertices.
-        static Mesh Sphere(int n) {
-            if(fitted[n]!=null) return fitted[n];
-            using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Voronoi.bin"))
-            using(var reader=new BinaryReader(stream)) {
-                for(int k=4;k<n;k++) stream.Seek(reader.ReadUInt32(),SeekOrigin.Current);
-                reader.ReadUInt32();
-                if(reader.ReadUInt16()!=n) throw new InvalidDataException("多面体数据不匹配");
-                V[] vertices=new V[reader.ReadUInt16()];
-                for(int i=0;i<vertices.Length;i++)
-                    vertices[i]=new V(reader.ReadDouble(),reader.ReadDouble(),reader.ReadDouble());
-                int[][] faces=new int[n][];
-                for(int i=0;i<n;i++){
-                    faces[i]=new int[reader.ReadByte()];
-                    for(int j=0;j<faces[i].Length;j++)faces[i][j]=reader.ReadUInt16();
-                }
-                return fitted[n]=new Mesh("等面积泰森多面体",vertices,faces,n){Voronoi=true};
-            }
         }
     }
 }

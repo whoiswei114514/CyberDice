@@ -6,6 +6,7 @@ using System.Linq;
 using System.IO;
 using System.Reflection;
 using System.Globalization;
+using System.Threading;
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Media.Media3D;
@@ -47,7 +48,9 @@ class Verify {
     [STAThread] static void Main() {
         CultureInfo.DefaultThreadCurrentCulture=CultureInfo.InvariantCulture;
         var app=Assembly.LoadFrom(Path.GetFullPath("CyberDice.exe"));
-        foreach(string name in new[]{"Voronoi.bin","Shapes.txt","Main.xaml"}) {
+        Require(!File.Exists(Path.Combine("source","desktop","Voronoi.bin")),0,"precomputed geometry file remains");
+        Require(!app.GetManifestResourceNames().Contains("Voronoi.bin"),0,"precomputed geometry embedded");
+        foreach(string name in new[]{"Shapes.txt","Main.xaml"}) {
             using(var stream=app.GetManifestResourceStream(name))
             using(var data=new MemoryStream()) {
                 stream.CopyTo(data);
@@ -61,11 +64,15 @@ class Verify {
         double worst=0,minSize=100,offset=0;
         int worstN=0,count=0;
         for(int n=4;n<=256;n++) {
-            var choices=(object[])model.GetMethod("For").Invoke(null,new object[]{n});
+            var choices=(object[])model.GetMethod("For").Invoke(null,new object[]{n,CancellationToken.None});
             var active=choices[0];
             double diff=Measure(active,n);
-            if(!Get<bool>(active,"Voronoi"))
-                Measure(model.GetMethod("Sphere",Hidden).Invoke(null,new object[]{n}),n);
+            foreach(var extra in choices.Skip(1))
+                if(Get<bool>(extra,"Voronoi")) Measure(extra,n);
+            if(n==50||n==100) {
+                var cells=Get<int[][]>(active,"Faces");
+                Require(cells.Count(c=>c.Length==5)==12 && cells.Count(c=>c.Length==6)==n-12,n,"face mix");
+            }
             if(diff>worst) {worst=diff;worstN=n;}
             if(new[]{4,10,20,24,50,100,256}.Contains(n))
                 Console.WriteLine("D{0} max/min - 1 = {1:E4}",n,diff);
